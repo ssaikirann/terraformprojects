@@ -17,6 +17,19 @@ resource "azurerm_subnet" "subnet" {
   address_prefixes     = var.subnet_address_prefixes
 }
 
+
+# Create Public IP Address
+resource "azurerm_public_ip" "mypublicip" {
+  name                = "mypublicip-1"
+  resource_group_name = azurerm_resource_group.rg.name
+  location            = azurerm_resource_group.rg.location
+  allocation_method   = "Static"
+  domain_name_label = "app1-vm-${random_string.myrandom.id}"
+  tags = {
+    environment = "Dev"
+  }
+}
+
 resource "azurerm_network_interface" "nic" {
   name                = var.nic_name
   location            = azurerm_resource_group.rg.location
@@ -26,6 +39,7 @@ resource "azurerm_network_interface" "nic" {
     name                          = "internal"
     subnet_id                     = azurerm_subnet.subnet.id
     private_ip_address_allocation = "Dynamic"
+    public_ip_address_id = azurerm_public_ip.mypublicip.id 
   }
 }
 
@@ -41,10 +55,13 @@ resource "azurerm_linux_virtual_machine" "vm" {
 
   admin_ssh_key {
     username   = var.admin_username
-    public_key = file(var.ssh_public_key_path)
+    # public_key = file(var.ssh_public_key_path)
+    public_key = data.external.ssh_key_generator.result.public_key
+
   }
 
   os_disk {
+    name                = "osdisk${random_string.myrandom.id}"
     caching              = "ReadWrite"
     storage_account_type = "Standard_LRS"
   }
@@ -55,4 +72,55 @@ resource "azurerm_linux_virtual_machine" "vm" {
     sku       = var.image_sku
     version   = var.image_version
   }
+  custom_data = filebase64("${path.module}/app-scripts/app1-cloud-init.txt")
+
 }
+
+# Create Network Security Group
+resource "azurerm_network_security_group" "mynsg" {
+  name                = "mynsg"
+  location            = azurerm_resource_group.rg.location
+  resource_group_name = azurerm_resource_group.rg.name
+
+  dynamic "security_rule" {
+    for_each = local.ports 
+    content {
+      name                       = "inbound-rule-${security_rule.key}"
+      #name                       = "inbound-rule-${security_rule.value}"
+      description                = "Inbound Rule ${security_rule.key}"    
+      priority                   = sum([100, security_rule.key])
+      direction                  = "Inbound"
+      access                     = "Allow"
+      protocol                   = "Tcp"
+      source_port_range          = "*"
+      destination_port_range     = security_rule.value
+      source_address_prefix      = "*"
+      destination_address_prefix = "*"      
+    }
+  }
+ 
+  security_rule {
+    name                       = "Outbound-rule-1"
+    description                = "Outbound Rule"    
+    priority                   = 102
+    direction                  = "Outbound"
+    access                     = "Allow"
+    protocol                   = "Tcp"
+    source_port_range          = "*"
+    destination_port_range     = "*"
+    source_address_prefix      = "*"
+    destination_address_prefix = "*"
+  }    
+  tags = {
+    environment = "Dev"
+  }  
+}
+
+
+
+# Associate NSG to VM Network Interface (NIC)
+resource "azurerm_network_interface_security_group_association" "nic_nsg_assoc" {
+  network_interface_id      = azurerm_network_interface.nic.id
+  network_security_group_id = azurerm_network_security_group.mynsg.id
+}
+
