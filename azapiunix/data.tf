@@ -7,7 +7,7 @@ data "azurerm_storage_account" "sa" {
 
 data "azurerm_storage_container" "container" {
   name                 = "tfstate"
-  storage_account_name = data.azurerm_storage_account.sa.name
+  storage_account_id = data.azurerm_storage_account.sa.id
 }
 
 data "azurerm_key_vault" "kv" {
